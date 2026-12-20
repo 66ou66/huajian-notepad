@@ -21,12 +21,19 @@
 - 数据：笔记仍是普通 `.md` 文件，每条的时间存 `metadata.json` 的 `note.entries`；旧笔记打开自动按空行拆成条目
 
 ### Android 版（`android/`）
-- 原生 Java 单 Activity，无 AndroidX / Gradle / 第三方依赖，APK 约 160 KB
-- 单篇记录列表：左边文字，右边灰色右对齐时间；底部输入框 +「记下」按钮
-- 点「记下」→ 新增一条并盖上当前时间；空内容不会产生条目
-- 点某条：修改文字（时间不变）；长按某条：确认后删除
-- 深色界面；数据保存在 App 私有目录 `entries.json`；不联网、不申请任何权限
-- minSdk 23（Android 6.0+），targetSdk 34
+- 原生 Java，无 AndroidX / Gradle / 第三方依赖，APK 约 190 KB
+- 配色纯黑白灰（黑底白字灰辅助），无绿色强调
+- 笔记列表：
+  - 顶栏左侧「分类▸（全部 / 今天 / 近7天 / 本月）+ N篇笔记」，右侧「眼睛开关 + 搜索 + 排序」
+  - 眼睛开关：一键显示/隐藏列表每行右下角的时间，立即生效并记住
+  - 搜索：实时按标题和正文过滤；排序 5 项：更新时间 新→旧（默认）/ 旧→新、创建时间 新→旧 / 旧→新、标题 A→Z
+  - 每条：加粗标题（首行）+ 灰色摘要（其余行）+ 右下角完整时间 `yyyy-MM-dd HH:mm`；右下角悬浮「+」新建
+- 笔记编辑页（纯文本多行编辑器）：顶栏 `← | 标题 | 撤销 | 重做 | ✓保存 | 眼睛 | 垃圾桶`
+  - 写完一行按回车：该行右下角自动显示灰色时间戳（不进入正文，按行存在 `lineTimes` 字段），回车同时立即保存
+  - 输入实时自动保存（防抖 + 切后台立即存）；点 ✓ 保存但不退出；返回/系统返回自动保存回列表
+  - 新建首次保存盖上创建时间；之后编辑只刷新 `updateTime`，创建时间不变；保存失败写 `draft.json` 草稿，下次打开自动恢复
+- 撤销/重做、删除（弹窗确认）、眼睛开关均可用；数据存 App 私有目录 `entries.json`，不联网、不申请任何权限
+- minSdk 23（Android 6.0+），targetSdk 34，当前版本 2.5
 
 ## 下载
 
@@ -35,7 +42,7 @@
 | 平台 | 文件 |
 |---|---|
 | Windows x64 | `huajian-notepad-desktop-v1.0.0-windows-x64.exe`（便携版，直接双击运行；需系统自带 WebView2） |
-| Android | `huajian-notepad-android-v1.0.0.apk` |
+| Android | `huajian-notepad-android-v2.5.apk` |
 
 Android 版传到手机后点开安装（首次需允许「安装未知应用」）。
 
@@ -51,9 +58,12 @@ huajian-notepad/
 │   └── src-tauri/      # Rust 后端（条目持久化、--quick 小窗等）
 └── android/            # Android 原生版（Java）
     ├── AndroidManifest.xml
-    ├── src/com/huajian/notepad/MainActivity.java
-    ├── src/com/huajian/notepad/EntryStore.java
-    ├── res/
+    ├── src/com/huajian/notepad/MainActivity.java      # 笔记列表（分类/搜索/排序/眼睛开关/悬浮+）
+    ├── src/com/huajian/notepad/EditActivity.java      # 纯文本多行编辑页（撤销重做/行末时间戳/实时保存）
+    ├── src/com/huajian/notepad/LineTimeEditText.java  # 行末灰色时间戳绘制
+    ├── src/com/huajian/notepad/EntryStore.java        # entries.json 存储 + 草稿 + 行/标题拆分
+    ├── src/com/huajian/notepad/NoteRow.java
+    ├── res/                                           # 图标（Vector Drawable）+ 黑白主题
     └── build_apk.py    # 不用 Gradle 的手工构建脚本（aapt2 + javac + d8 + zipalign + apksigner）
 ```
 
@@ -85,7 +95,7 @@ npx tauri build --no-bundle
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk
 python android/build_apk.py
-# 产物：android/dist/huajian-notepad-v1.0.apk
+# 产物：android/dist/huajian-notepad-v2.5.apk
 ```
 
 脚本流程：`aapt2 compile/link` 资源与 Manifest → `javac --release 11` → `d8` 生成 dex → 合并进 APK → `zipalign` → `apksigner` 用自签调试证书签名（首次自动生成 `build/debug.keystore`）。
@@ -101,7 +111,7 @@ python android/build_apk.py
 - `src-tauri/src/desktop.rs`、`lib.rs`：`--quick` 启动参数（`notepad-quick` 常驻小窗、加载最近编辑的笔记、`notepad:open-last` 事件、单实例按参数分支）
 - `index.html`、`src/App.css`：默认深色主题 + 条目编辑器样式
 
-Android 版为全新原生实现（`MainActivity.java` 约 400 行 + `EntryStore.java`），不依赖原项目代码，仅复用花笺的图标与配色风格。
+Android 版为全新原生实现（`MainActivity` + `EditActivity` + `LineTimeEditText` + `EntryStore` 等），不依赖原项目代码，仅复用花笺的图标。
 
 ## 已知问题
 

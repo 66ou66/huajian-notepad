@@ -5,14 +5,10 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WORK = os.path.dirname(ROOT)
-SDK = (
-    os.environ.get("ANDROID_SDK_ROOT")
-    or os.environ.get("ANDROID_HOME")
-    or os.path.join(WORK, ".android-sdk")
-)
+SDK = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or os.path.join(WORK, ".android-sdk")
 BT = os.path.join(SDK, "build-tools", "34.0.0")
 PLATFORM = os.path.join(SDK, "platforms", "android-34", "android.jar")
-JAVA_HOME = os.environ.get("JAVA_HOME", r"C:\Program Files\Java\jdk-24")
+JAVA_HOME = os.environ.get("JAVA_HOME") or r"C:\Program Files\Java\jdk-24"
 JDK_BIN = os.path.join(JAVA_HOME, "bin")
 JAVA = os.path.join(JDK_BIN, "java.exe")
 JAVAC = os.path.join(JDK_BIN, "javac.exe")
@@ -69,11 +65,11 @@ run([
     "--auto-add-overlay",
 ])
 # 3. 编译 Java
-java_files = [
-    os.path.join(ROOT, "src", "com", "huajian", "notepad", "EntryStore.java"),
-    os.path.join(ROOT, "src", "com", "huajian", "notepad", "MainActivity.java"),
-    os.path.join(GEN, "com", "huajian", "notepad", "R.java"),
-]
+java_files = sorted(
+    os.path.join(ROOT, "src", "com", "huajian", "notepad", name)
+    for name in os.listdir(os.path.join(ROOT, "src", "com", "huajian", "notepad"))
+    if name.endswith(".java")
+) + [os.path.join(GEN, "com", "huajian", "notepad", "R.java")]
 run([JAVAC, "--release", "11", "-encoding", "UTF-8", "-classpath", PLATFORM, "-d", CLASSES] + java_files)
 # 4. 打成 jar，交给 d8 转 dex
 run([JAR, "cf", CLASSES_JAR, "-C", CLASSES, "."])
@@ -119,6 +115,6 @@ run([
 run([JAVA, "-jar", APKSIGNER_JAR, "verify", "--verbose", SIGNED])
 run([AAPT, "dump", "badging", SIGNED])
 
-FINAL = os.path.join(DIST, "huajian-notepad-v1.0.apk")
+FINAL = os.path.join(DIST, "huajian-notepad-v2.5.apk")
 shutil.copyfile(SIGNED, FINAL)
 print("APK:", FINAL, os.path.getsize(FINAL), "bytes")
