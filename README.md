@@ -34,11 +34,11 @@
   - 每条：加粗标题（首行）+ 灰色摘要（其余行）+ 右下角完整时间 `yyyy-MM-dd HH:mm`；右下角悬浮「+」新建
 - 笔记编辑页（纯文本多行编辑器）：顶栏 `← | 标题 | 撤销 | 重做 | ✓保存 | 眼睛 | 垃圾桶`
   - 写完一行按回车：该行右下角自动显示灰色时间戳（不进入正文，按行存在 `lineTimes` 字段），回车同时立即保存
-  - 第一行不写字直接按回车：首行替换为按回车时的当前时间作为标题，光标落到第二行（写了字再回车则正常换行）
+  - 第一行不写字直接按回车：首行替换为按回车当天的日期（yyyy-MM-dd）作为标题，光标落到第二行（写了字再回车则正常换行）
   - 输入实时自动保存（防抖 + 切后台立即存）；点 ✓ 保存但不退出；返回/系统返回自动保存回列表
   - 新建首次保存盖上创建时间；之后编辑只刷新 `updateTime`，创建时间不变；保存失败写 `draft.json` 草稿，下次打开自动恢复
 - 撤销/重做、删除（弹窗确认）、眼睛开关均可用；数据存 App 私有目录 `entries.json`，不联网、不申请任何权限
-- minSdk 23（Android 6.0+），targetSdk 34，当前版本 2.6
+- minSdk 23（Android 6.0+），targetSdk 34，当前版本 2.7
 
 ## 下载
 
@@ -47,7 +47,7 @@
 | 平台 | 文件 |
 |---|---|
 | Windows x64 | `huajian-notepad-desktop-v1.0.0-windows-x64.exe`（便携版，直接双击运行；需系统自带 WebView2） |
-| Android | `huajian-notepad-android-v2.6.apk` |
+| Android | `huajian-notepad-android-v2.7.apk` |
 
 Android 版传到手机后点开安装（首次需允许「安装未知应用」）。
 
@@ -100,7 +100,7 @@ npx tauri build --no-bundle
 export ANDROID_SDK_ROOT=/path/to/android-sdk
 export JAVA_HOME=/path/to/jdk
 python android/build_apk.py
-# 产物：android/dist/huajian-notepad-v2.6.apk
+# 产物：android/dist/huajian-notepad-v2.7.apk
 ```
 
 脚本流程：`aapt2 compile/link` 资源与 Manifest → `javac --release 11` → `d8` 生成 dex → 合并进 APK → `zipalign` → `apksigner` 用自签调试证书签名（首次自动生成 `build/debug.keystore`）。

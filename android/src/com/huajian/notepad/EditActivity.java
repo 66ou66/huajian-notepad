@@ -369,8 +369,8 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
 
         if (enterOnEmptyFirstLine) {
             enterOnEmptyFirstLine = false;
-            // 把空首行替换成当前时间（标题），光标落在第二行开头；右侧不再重复显示时间
-            String stamp = EntryStore.formatTime(new Date());
+            // 把空首行替换成当前日期（标题，只要 yyyy-MM-dd），光标落在第二行开头；右侧不重复显示时间
+            String stamp = EntryStore.formatDate(new Date());
             restoring = true;
             editor.setText(stamp + "\n");
             lineTimes.clear();

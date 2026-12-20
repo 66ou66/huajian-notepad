@@ -23,6 +23,7 @@ import java.util.Locale;
 public final class EntryStore {
 
     public static final String TIME_PATTERN = "yyyy-MM-dd HH:mm";
+    public static final String DATE_PATTERN = "yyyy-MM-dd";
 
     /** 设置项（SharedPreferences）：列表行末是否显示时间。 */
     public static final String PREFS_NAME = "huajian_settings";
@@ -71,6 +72,11 @@ public final class EntryStore {
 
     public static String formatTime(Date date) {
         return new SimpleDateFormat(TIME_PATTERN, Locale.getDefault()).format(date);
+    }
+
+    /** 只要日期（yyyy-MM-dd），用于空首行回车生成的标题。 */
+    public static String formatDate(Date date) {
+        return new SimpleDateFormat(DATE_PATTERN, Locale.getDefault()).format(date);
     }
 
     /**
