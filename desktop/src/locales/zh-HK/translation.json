@@ -197,6 +197,7 @@
     },
     "tooltip": {
       "close": "關閉",
+      "minimize": "最小化",
       "openInEditor": "在編輯器中開啟",
       "pinToTile": "轉為磁貼"
     }

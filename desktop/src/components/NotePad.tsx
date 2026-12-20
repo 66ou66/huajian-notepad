@@ -15,6 +15,7 @@ import {
   animateCurrentWindowBounds,
   closeCurrentWindow,
   getCurrentWindowBounds,
+  minimizeCurrentWindow,
   recycleCurrentNotepad,
   setCurrentWindowAlwaysOnTop,
   showCurrentWindow,
@@ -141,9 +142,10 @@ export function NotePad({
   const [mode, setMode] = useState<OpenMode>("new");
   const [notes, setNotes] = useState<NoteMetadata[]>([]);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
-  const [title, setTitle] = useState("");
   const [entries, setEntries] = useState<EditorEntry[]>(() => [createEmptyEntry()]);
   const content = useMemo(() => entriesToContent(entries), [entries]);
+  // 第一行自动作为笔记标题
+  const title = useMemo(() => (content.split(/\r?\n/, 1)[0] ?? "").trim(), [content]);
   const [status, setStatus] = useState<NotePadStatus>("empty");
   const [noteSurfaceAutoSave, setNoteSurfaceAutoSave] = useState(initialAutoSave);
   const [tileColorRaw, setTileColorRaw] = useState(normalizeTileColor(initialTileColor));
@@ -156,15 +158,12 @@ export function NotePad({
     resolveTileColor("system", normalizeTileColor(initialTileColor)),
   );
   const [isExiting, setIsExiting] = useState(false);
-  const titleRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<EntryEditorHandle>(null);
   const tileDragIntentRef = useRef<{ x: number; y: number } | null>(null);
   const windowLabelRef = useRef("");
   const statusRef = useRef<NotePadStatus>("empty");
   const contentValueRef = useRef(content);
   contentValueRef.current = content;
-  const titleValueRef = useRef(title);
-  titleValueRef.current = title;
   const tileColorModeRef = useRef(tileColorMode);
   tileColorModeRef.current = tileColorMode;
   const tileColorRawRef = useRef(tileColorRaw);
@@ -208,7 +207,6 @@ export function NotePad({
 
   const applyNote = useCallback((note: Note) => {
     setEditingNoteId(note.id);
-    setTitle(note.title);
     setEntries(normalizeNoteEntries(note));
     setMode("new");
     setStatus("opened");
@@ -332,7 +330,6 @@ export function NotePad({
       dormantRef.current = false;
       hasEnteredOnce.current = true;
       setEditingNoteId(null);
-      setTitle("");
       setEntries([createEmptyEntry()]);
       setMode("new");
       setStatus("empty");
@@ -369,7 +366,7 @@ export function NotePad({
         : [metadata, ...current];
       return [...next].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
     });
-    const contentChanged = contentValueRef.current !== content || titleValueRef.current !== title;
+    const contentChanged = contentValueRef.current !== content;
     setStatus(contentChanged ? "dirty" : "saved");
     return note;
   }, [content, editingNoteId, entries, notes, title]);
@@ -407,7 +404,6 @@ export function NotePad({
               .catch(() => undefined);
           } else {
             setEditingNoteId(null);
-            setTitle("");
             setEntries([createEmptyEntry()]);
             setMode("new");
             setStatus("empty");
@@ -664,7 +660,6 @@ export function NotePad({
     void recycleCurrentNotepad()
       .then(() => {
         setEditingNoteId(null);
-        setTitle("");
         setEntries([createEmptyEntry()]);
         setNotes([]);
         setMode("new");
@@ -762,7 +757,6 @@ export function NotePad({
 
   const resetDraft = () => {
     setEditingNoteId(null);
-    setTitle("");
     setEntries([createEmptyEntry()]);
     setMode("new");
     setStatus("empty");
@@ -825,106 +819,116 @@ export function NotePad({
       ) : (
         <div className={padSurfaceClassName} data-surface-mode={surfaceMode}>
           <>
-            <div
-              className="flex items-center justify-between px-4 pt-3 pb-0 cursor-default"
-              onMouseDown={handleDrag}
-            >
-              <div className="flex items-center gap-0.5">
-                <button
-                  onClick={resetDraft}
-                  className={`relative px-3.5 py-1.5 text-[13px] rounded-t-lg transition-all duration-200 cursor-pointer ${
-                    mode === "new"
-                      ? "text-bamboo font-medium"
-                      : "text-ink-ghost hover:text-ink-faint"
-                  }`}
-                >
-                  {editingNoteId ? tabLabels.edit : tabLabels.new}
-                  {mode === "new" && (
-                    <div className="absolute bottom-0 left-3 right-3 h-[2px] bg-bamboo rounded-full" />
-                  )}
-                </button>
-                <button
-                  onClick={() => setMode("open")}
-                  className={`relative px-3.5 py-1.5 text-[13px] rounded-t-lg transition-all duration-200 cursor-pointer ${
-                    mode === "open"
-                      ? "text-bamboo font-medium"
-                      : "text-ink-ghost hover:text-ink-faint"
-                  }`}
-                >
-                  {tabLabels.open}
-                  {mode === "open" && (
-                    <div className="absolute bottom-0 left-3 right-3 h-[2px] bg-bamboo rounded-full" />
-                  )}
-                </button>
+            <div className="shrink-0 opacity-0 hover:opacity-100 focus-within:opacity-100">
+              <div
+                className="relative flex items-center justify-between px-3 h-8 cursor-default"
+                onMouseDown={handleDrag}
+              >
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={resetDraft}
+                    title={tabLabels.new}
+                    aria-label={tabLabels.new}
+                    className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer hover:bg-paper-warm ${
+                      mode === "new" ? "text-bamboo" : "text-ink-ghost hover:text-ink-faint"
+                    }`}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="M12 5v14" />
+                    </svg>
+                  </button>
+                  <button
+                    onClick={() => setMode("open")}
+                    title={tabLabels.open}
+                    aria-label={tabLabels.open}
+                    className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer hover:bg-paper-warm ${
+                      mode === "open" ? "text-bamboo" : "text-ink-ghost hover:text-ink-faint"
+                    }`}
+                  >
+                    <svg
+                      width="15"
+                      height="15"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                    </svg>
+                  </button>
+                </div>
+
+                <div className="ml-auto flex items-center gap-1.5">
+                  <button
+                    onClick={() => void handlePin()}
+                    className="group w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
+                    title={t("notepad.tooltip.pinToTile", { defaultValue: "转为磁贴" })}
+                  >
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M12 17v5" />
+                      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z" />
+                    </svg>
+                  </button>
+
+                  <button
+                    onClick={() => void minimizeCurrentWindow().catch(() => undefined)}
+                    className="group w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
+                    title={t("notepad.tooltip.minimize", { defaultValue: "最小化" })}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 12 12">
+                      <rect x="1" y="5.5" width="10" height="1" fill="currentColor" rx="0.5" />
+                    </svg>
+                  </button>
+
+                  <button
+                    onClick={() => void handleClose()}
+                    className="group w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:bg-danger-bg hover:text-red-400 transition-all duration-200 cursor-pointer"
+                    title={t("notepad.tooltip.close", { defaultValue: "关闭" })}
+                  >
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                    >
+                      <path d="M18 6L6 18M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
               </div>
 
-              <div className="ml-auto flex items-center gap-1.5">
-                <button
-                  onClick={() => void handlePin()}
-                  className="group w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
-                  title={t("notepad.tooltip.pinToTile", { defaultValue: "转为磁贴" })}
-                >
-                  <svg
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M12 17v5" />
-                    <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 1 1 0 0 0 1-1V4a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v1a1 1 0 0 0 1 1 1 1 0 0 1 1 1z" />
-                  </svg>
-                </button>
-
-                <button
-                  onClick={() => void handleClose()}
-                  className="group w-7 h-7 flex items-center justify-center rounded-lg text-ink-ghost hover:bg-danger-bg hover:text-red-400 transition-all duration-200 cursor-pointer"
-                  title={t("notepad.tooltip.close", { defaultValue: "关闭" })}
-                >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                  >
-                    <path d="M18 6L6 18M6 6l12 12" />
-                  </svg>
-                </button>
-              </div>
+              <div className="mx-3 mt-0.5 h-px bg-paper-deep/50" />
             </div>
-
-            <div className="mx-4 mt-1 h-px bg-paper-deep/50" />
 
             {mode === "new" ? (
               <div
                 data-pad-editor-body="true"
                 className="px-4 pt-3 pb-2 flex flex-col flex-1 min-h-0"
               >
-                <input
-                  ref={titleRef}
-                  type="text"
-                  value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                    setStatus("dirty");
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === "ArrowDown") {
-                      event.preventDefault();
-                      editorRef.current?.focus();
-                    }
-                  }}
-                  placeholder={t("notepad.placeholder.title", { defaultValue: "标题（可选）" })}
-                  className="w-full font-display font-medium text-ink placeholder:text-ink-ghost/60 mb-2 tracking-wide shrink-0"
-                  style={{ fontSize: `${surfaceFontSize}px` }}
-                />
-
                 <EntryEditor
                   ref={editorRef}
                   entries={entries}
@@ -932,6 +936,7 @@ export function NotePad({
                     setEntries(nextEntries);
                     setStatus("dirty");
                   }}
+                  onSave={() => void handleSave()}
                   fontSize={surfaceFontSize}
                   placeholder={t("notepad.placeholder.content", { defaultValue: "写点什么……" })}
                   className="flex-1 min-h-0 pb-2"

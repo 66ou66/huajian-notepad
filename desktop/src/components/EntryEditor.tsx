@@ -14,6 +14,8 @@ export interface EntryEditorHandle {
 interface EntryEditorProps {
   entries: EditorEntry[];
   onChange: (entries: EditorEntry[]) => void;
+  /** 在条目内按 Enter（不带 Shift）时触发，用于小窗里直接保存。不传则保持默认换行行为。 */
+  onSave?: () => void;
   fontSize?: number;
   placeholder?: string;
   disabled?: boolean;
@@ -34,7 +36,7 @@ function resizeTextarea(textarea: HTMLTextAreaElement | null) {
  * - 时间戳显示在条目右侧，灰色右对齐。
  */
 export const EntryEditor = forwardRef<EntryEditorHandle, EntryEditorProps>(function EntryEditor(
-  { entries, onChange, fontSize, placeholder, disabled = false, className = "" },
+  { entries, onChange, onSave, fontSize, placeholder, disabled = false, className = "" },
   ref,
 ) {
   const textareasRef = useRef<Array<HTMLTextAreaElement | null>>([]);
@@ -42,7 +44,15 @@ export const EntryEditor = forwardRef<EntryEditorHandle, EntryEditorProps>(funct
   entriesRef.current = entries;
   const activeIndexRef = useRef<number | null>(null);
   const pendingFocusRef = useRef<{ index: number; caret: CaretPosition } | null>(null);
+  const saveAfterInputRef = useRef(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // Enter 换行后需要等新内容进入 state 再保存，否则保存的是换行前的旧内容
+  useEffect(() => {
+    if (!saveAfterInputRef.current) return;
+    saveAfterInputRef.current = false;
+    onSave?.();
+  }, [entries, onSave]);
 
   const resizeAll = useCallback(() => {
     for (const textarea of textareasRef.current) {
@@ -143,6 +153,25 @@ export const EntryEditor = forwardRef<EntryEditorHandle, EntryEditorProps>(funct
       // 中文输入法选词/组合期间的按键交给输入法处理，不能被我们拦截
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
+      if (event.key === "Enter" && !event.shiftKey && onSave) {
+        event.preventDefault();
+        const textarea = event.currentTarget;
+        const start = textarea.selectionStart;
+        const end = textarea.selectionEnd;
+        const current = entriesRef.current[index];
+        if (current) {
+          const nextValue = `${current.text.slice(0, start)}\n${current.text.slice(end)}`;
+          const next = entriesRef.current.map((entry, itemIndex) =>
+            itemIndex === index ? { ...entry, text: nextValue } : entry,
+          );
+          entriesRef.current = next;
+          pendingFocusRef.current = { index, caret: start + 1 };
+          saveAfterInputRef.current = true;
+          onChange(next);
+        }
+        return;
+      }
+
       if (event.key === "Enter" && event.shiftKey) {
         event.preventDefault();
         finishEntry(index);
@@ -204,7 +233,7 @@ export const EntryEditor = forwardRef<EntryEditorHandle, EntryEditorProps>(funct
         }
       }
     },
-    [finishEntry, focusEntry, onChange],
+    [finishEntry, focusEntry, onChange, onSave],
   );
 
   return (

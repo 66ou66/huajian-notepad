@@ -197,6 +197,7 @@
     },
     "tooltip": {
       "close": "Close",
+      "minimize": "Minimize",
       "openInEditor": "Open in Editor",
       "pinToTile": "Pin to Tile"
     }

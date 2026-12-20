@@ -11,8 +11,12 @@
 ### Windows 桌面版（`desktop/`）
 - 条目化编辑器：一行/一段一条，右侧灰色右对齐时间戳 `YYYY-MM-DD HH:mm`
 - `Shift+Enter`：结束当前条 → 盖上当前时间（已有时间的不变）→ 新起一条；空条目不盖时间
-- `Enter`：只在当前条内换行（一条可以写多行，时间对齐在右下）
+- `Enter`：小窗里在光标处换行并立即保存（保存换行后的最新内容）；主窗口编辑器仍保持换行
 - 已盖过时间的条目之后改字，时间保持不变；点/方向键可在条目间移动，空草稿行退格可删除
+- 界面精简：
+  - 去掉独立的「标题（可选）」输入框，**正文第一行自动作为笔记标题**
+  - 顶栏整条默认隐藏，鼠标移到顶部区域才显示（无动画直接显隐）；隐藏栏里是加号（新建）、文件夹（打开）、钉住、最小化、关闭
+  - 底栏保留「字数 · 状态 / 清空 / 保存」
 - 默认深色主题，设置里可切换 浅色 / 跟随系统
 - 保留花笺原有能力：多窗口小窗、`Ctrl+Space` 快捷便签、托盘、置顶磁贴、笔记分类/搜索、Markdown 预览、自动保存
 - 启动方式（本机自用部署）：
@@ -104,7 +108,7 @@ python android/build_apk.py
 
 桌面版相对原版花笺的改动：
 
-- **新增** `src/components/EntryEditor.tsx`：条目化编辑器（每条一个自适应高度的 textarea + 右侧时间列；`Shift+Enter` 盖章并新建条目，`Enter` 换行；处理中文输入法 `isComposing`；上下方向键跨条移动；空草稿退格删除）
+- **新增** `src/components/EntryEditor.tsx`：条目化编辑器（每条一个自适应高度的 textarea + 右侧时间列；`Shift+Enter` 盖章并新建条目，`Enter` 换行或换行并保存；处理中文输入法 `isComposing`；上下方向键跨条移动；空草稿退格删除）
 - **新增** `src/features/notes/entries.ts`：`NoteEntry {text,time}` 与正文互转、`finishEntryAt()` 纯逻辑、与外部改动对齐
 - `src-tauri/src/services/notes.rs`：`NoteEntry` 结构、`NoteMetadata/Note` 增加 `entries` 字段、保存时由条目重新生成 `.md` 正文、读取时若 `.md` 被外部改过则丢弃过期条目
 - `src/components/MainWindow.tsx`、`NotePad.tsx`：主窗口和快捷小窗都换用 EntryEditor；小窗关闭先保存
