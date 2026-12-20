@@ -74,6 +74,7 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
     private ImageView eyeIcon;
     private boolean showLineTimes = true;
     private boolean enterJustPressed;
+    private boolean enterOnEmptyFirstLine;
 
     private final ArrayList<String> lineTimes = new ArrayList<>();
     private final ArrayList<Snapshot> undoStack = new ArrayList<>();
@@ -322,8 +323,12 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
             }
             lineTimes.add(logical + 1, "");
             String existing = lineTimes.get(logical);
-            if (!lineText.trim().isEmpty() && (existing == null || existing.isEmpty())) {
-                lineTimes.set(logical, EntryStore.formatTime(new Date()));
+            String nowStamp = EntryStore.formatTime(new Date());
+            if (logical == 0 && lineText.trim().isEmpty()) {
+                // 第一行什么都没写就按回车：首行直接变成当前时间作为标题（不重复画右侧时间）
+                enterOnEmptyFirstLine = true;
+            } else if (!lineText.trim().isEmpty() && (existing == null || existing.isEmpty())) {
+                lineTimes.set(logical, nowStamp);
             }
             enterJustPressed = true;
         } else if (before == 1 && count == 0 && removedChar == '\n') {
@@ -361,6 +366,20 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
         }
         redoStack.clear();
         updateUndoButtons();
+
+        if (enterOnEmptyFirstLine) {
+            enterOnEmptyFirstLine = false;
+            // 把空首行替换成当前时间（标题），光标落在第二行开头；右侧不再重复显示时间
+            String stamp = EntryStore.formatTime(new Date());
+            restoring = true;
+            editor.setText(stamp + "\n");
+            lineTimes.clear();
+            lineTimes.add("");
+            lineTimes.add("");
+            editor.setLineTimes(lineTimes);
+            editor.setSelection(editor.getText().length());
+            restoring = false;
+        }
 
         dirty = true;
         if (enterJustPressed) {
