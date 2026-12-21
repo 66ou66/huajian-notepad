@@ -14,9 +14,11 @@ import android.text.InputType;
 import android.text.Selection;
 import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.graphics.Rect;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
@@ -36,7 +38,8 @@ import java.util.List;
  * - 输入时实时自动保存；点 ✓ 保存但不退出；点返回自动保存并回到列表；
  * - 保存失败时写入草稿，下次打开自动恢复。
  */
-public class EditActivity extends Activity implements TextWatcher, Runnable {
+public class EditActivity extends Activity
+        implements TextWatcher, Runnable, ViewTreeObserver.OnGlobalLayoutListener {
 
     public static final String EXTRA_ENTRY_INDEX = "entry_index";
 
@@ -72,6 +75,15 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
     private ImageView undoIcon;
     private ImageView redoIcon;
     private ImageView eyeIcon;
+    private FrameLayout backBtn;
+    private FrameLayout undoBtn;
+    private FrameLayout redoBtn;
+    private FrameLayout checkBtn;
+    private FrameLayout eyeBtn;
+    private FrameLayout deleteBtn;
+    private LinearLayout rootView;
+    private boolean editingState = false;
+    private boolean appliedEditingState = false;
     private boolean showLineTimes = true;
     private boolean enterJustPressed;
     private boolean enterOnEmptyFirstLine;
@@ -215,9 +227,9 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(10), dp(8), dp(8));
 
-        bar.addView(
-                iconButton(R.drawable.ic_arrow_back, "返回并保存", COLOR_TEXT, v -> finishWithSave()),
-                new LinearLayout.LayoutParams(dp(46), dp(46)));
+        backBtn = iconButton(R.drawable.ic_arrow_back, "返回并保存", COLOR_TEXT,
+                v -> finishWithSave());
+        bar.addView(backBtn, new LinearLayout.LayoutParams(dp(46), dp(46)));
 
         headerTitle = new TextView(this);
         headerTitle.setText(isNew ? "新建笔记" : "编辑笔记");
@@ -229,30 +241,29 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
         headerLp.leftMargin = dp(6);
         bar.addView(headerTitle, headerLp);
 
-        FrameLayout undoBtn = iconButton(R.drawable.ic_undo, "撤销", COLOR_TEXT, v -> undo());
+        undoBtn = iconButton(R.drawable.ic_undo, "撤销", COLOR_TEXT, v -> undo());
         undoIcon = (ImageView) undoBtn.getChildAt(0);
         bar.addView(undoBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        FrameLayout redoBtn = iconButton(R.drawable.ic_redo, "重做", COLOR_TEXT, v -> redo());
+        redoBtn = iconButton(R.drawable.ic_redo, "重做", COLOR_TEXT, v -> redo());
         redoIcon = (ImageView) redoBtn.getChildAt(0);
         bar.addView(redoBtn, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
-        bar.addView(
-                iconButton(R.drawable.ic_check, "保存", COLOR_TEXT, v -> onSaveClicked()),
-                new LinearLayout.LayoutParams(dp(42), dp(46)));
+        checkBtn = iconButton(R.drawable.ic_check, "保存", COLOR_TEXT, v -> onSaveClicked());
+        bar.addView(checkBtn, new LinearLayout.LayoutParams(dp(42), dp(46)));
 
         // 列表时间显示开关（眼睛：亮=显示，灰=隐藏）
         boolean showTime = getSharedPreferences(EntryStore.PREFS_NAME, MODE_PRIVATE)
                 .getBoolean(EntryStore.KEY_SHOW_TIME, true);
-        FrameLayout eyeBtn = iconButton(R.drawable.ic_eye, "切换列表时间显示",
+        eyeBtn = iconButton(R.drawable.ic_eye, "切换列表时间显示",
                 showTime ? COLOR_TEXT : COLOR_GHOST, v -> toggleListTime());
         eyeIcon = (ImageView) eyeBtn.getChildAt(0);
         bar.addView(eyeBtn, new LinearLayout.LayoutParams(dp(38), dp(46)));
 
         if (!isNew) {
-            bar.addView(
-                    iconButton(R.drawable.ic_delete, "删除笔记", COLOR_TIME, v -> confirmDelete()),
-                    new LinearLayout.LayoutParams(dp(38), dp(46)));
+            deleteBtn = iconButton(R.drawable.ic_delete, "删除笔记", COLOR_TIME,
+                    v -> confirmDelete());
+            bar.addView(deleteBtn, new LinearLayout.LayoutParams(dp(38), dp(46)));
         }
 
         root.addView(bar);
@@ -278,14 +289,73 @@ public class EditActivity extends Activity implements TextWatcher, Runnable {
         // 右侧留出时间戳的位置，正文自动换行不会压在时间上
         editor.setPadding(dp(20), dp(14), dp(112), dp(24));
         editor.addTextChangedListener(this);
+        editor.setOnTouchListener((v, event) -> {
+            if (!editingState) {
+                setEditingState(true);
+            }
+            return false;
+        });
         root.addView(editor, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        rootView = root;
+        root.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        setEditingState(false);
 
         return root;
     }
 
+    private boolean lastImeVisible;
+
+    @Override
+    public void onGlobalLayout() {
+        if (rootView == null) {
+            return;
+        }
+        Rect r = new Rect();
+        rootView.getWindowVisibleDisplayFrame(r);
+        int heightDiff = rootView.getRootView().getHeight() - r.bottom;
+        boolean visible = heightDiff > dp(120);
+        if (visible != lastImeVisible) {
+            lastImeVisible = visible;
+            setEditingState(visible);
+        }
+    }
+
+    private void setEditingState(boolean editing) {
+        if (editingState == editing && appliedEditingState) {
+            return;
+        }
+        editingState = editing;
+        appliedEditingState = true;
+        int editVis = editing ? View.VISIBLE : View.GONE;
+        int viewVis = editing ? View.GONE : View.VISIBLE;
+        if (backBtn != null) {
+            backBtn.setVisibility(editVis);
+        }
+        if (undoBtn != null) {
+            undoBtn.setVisibility(editVis);
+        }
+        if (redoBtn != null) {
+            redoBtn.setVisibility(editVis);
+        }
+        if (checkBtn != null) {
+            checkBtn.setVisibility(editVis);
+        }
+        if (eyeBtn != null) {
+            eyeBtn.setVisibility(viewVis);
+        }
+        if (deleteBtn != null) {
+            deleteBtn.setVisibility(viewVis);
+        }
+    }
+
     @Override
     public void onBackPressed() {
+        if (editingState) {
+            setEditingState(false);
+            return;
+        }
         finishWithSave();
     }
 
