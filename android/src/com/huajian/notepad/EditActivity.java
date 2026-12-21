@@ -331,7 +331,7 @@ public class EditActivity extends Activity
         int editVis = editing ? View.VISIBLE : View.GONE;
         int viewVis = editing ? View.GONE : View.VISIBLE;
         if (backBtn != null) {
-            backBtn.setVisibility(editVis);
+            backBtn.setVisibility(View.VISIBLE);
         }
         if (undoBtn != null) {
             undoBtn.setVisibility(editVis);
