@@ -50,8 +50,8 @@
 
 | 平台 | 文件 |
 |---|---|
-| Windows x64 | `huajian-notepad-desktop-v1.0.0-windows-x64.exe`（便携版，直接双击运行；需系统自带 WebView2） |
-| Android | `huajian-notepad-android-v3.0.apk` |
+| Windows x64 | `huajian-notepad-desktop-v3.1-windows-x64.exe`（便携版，直接双击运行；需系统自带 WebView2） |
+| Android | `huajian-notepad-v3.0.apk` |
 
 Android 版传到手机后点开安装（首次需允许「安装未知应用」）。
 
