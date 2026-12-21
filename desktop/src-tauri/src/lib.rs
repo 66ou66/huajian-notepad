@@ -318,6 +318,11 @@ async fn open_notepad_window(
 }
 
 #[tauri::command]
+async fn open_blank_quick_note_window(app: AppHandle) -> Result<(), AppError> {
+    desktop::open_blank_quick_note_window(&app)
+}
+
+#[tauri::command]
 async fn recycle_notepad_window(app: AppHandle, label: String) -> Result<(), AppError> {
     desktop::recycle_notepad_window(&app, &label)
 }
@@ -502,6 +507,7 @@ pub fn run() {
             start_shortcut_recording,
             stop_shortcut_recording,
             open_notepad_window,
+            open_blank_quick_note_window,
             recycle_notepad_window,
             start_window_drag_with_offset,
             open_tile_window,

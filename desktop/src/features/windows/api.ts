@@ -14,6 +14,11 @@ export function openNotepadWindow(noteId?: string, bounds?: WindowBounds): Promi
   });
 }
 
+/** 新开一个空白的快捷小窗（小窗顶栏加号调用），与 --quick 小窗同款但始终空白新建。 */
+export function openBlankQuickNoteWindow(): Promise<void> {
+  return invoke("open_blank_quick_note_window");
+}
+
 export function openTileWindow(noteId: string, bounds?: WindowBounds): Promise<string> {
   return invoke("open_tile_window", { noteId, bounds: bounds ?? null });
 }

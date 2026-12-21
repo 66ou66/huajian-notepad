@@ -9,7 +9,7 @@ import type { UpdateInstallPrepareRequest } from "../features/update/types";
 import { showToast } from "./Toast";
 import type { Note, NoteMetadata } from "../features/notes/types";
 import { countNoteChars, metadataFromNote } from "../features/notes/noteUtils";
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   animateCurrentWindowBounds,
@@ -24,7 +24,8 @@ import {
   startCurrentWindowResize,
 } from "../features/windows/controls";
 import type { ResizeDirection } from "../features/windows/controls";
-import { getConfig } from "../features/settings/api";
+import { openBlankQuickNoteWindow } from "../features/windows/api";
+import { getConfig, saveConfig } from "../features/settings/api";
 import {
   DEFAULT_TILE_COLOR,
   normalizeTileColor,
@@ -108,8 +109,46 @@ function isTileControlDoubleClickTarget(target: EventTarget | null): boolean {
 }
 
 const TILE_DRAG_START_THRESHOLD_PX = 5;
-// 与后端 desktop.rs 的 QUICK_NOTE_LABEL 保持一致：桌面“小窗口”快捷方式打开的常驻小窗
-const QUICK_NOTE_LABEL = "notepad-quick";
+
+/** 桌面“小窗口”快捷方式打开的独立快捷小窗（URL 带 quick=1）：关闭时直接关掉而不是回收进窗口池。 */
+function isQuickNoteSurface(): boolean {
+  if (typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).get("quick") === "1";
+}
+
+function EyeIcon({ open }: { open: boolean }) {
+  return open ? (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  ) : (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </svg>
+  );
+}
 
 function SurfaceResizeHandles() {
   return (
@@ -151,6 +190,7 @@ export function NotePad({
   const [tileColorRaw, setTileColorRaw] = useState(normalizeTileColor(initialTileColor));
   const [tileColorMode, setTileColorMode] = useState<TileColorMode>("system");
   const [surfaceFontSize, setSurfaceFontSize] = useState(14);
+  const [showTimestamps, setShowTimestamps] = useState(true);
   const [tileRenderMarkdown, setTileRenderMarkdown] = useState(false);
   const [tileDoubleClickToEdit, setTileDoubleClickToEdit] = useState(false);
   const [tileSaveReturnsToPin, setTileSaveReturnsToPin] = useState(false);
@@ -172,6 +212,7 @@ export function NotePad({
     typeof window !== "undefined" &&
       new URLSearchParams(window.location.search).get("standby") === "1",
   );
+  const isQuickWindowRef = useRef(isQuickNoteSurface());
   // 窗口位于池中（standby 预热或已回收隐藏）时为 true：
   // 休眠期间跳过笔记列表拉取，激活时统一刷新
   const dormantRef = useRef(isStandby.current);
@@ -221,6 +262,7 @@ export function NotePad({
         if (!cancelled) {
           setNoteSurfaceAutoSave(loadedConfig.noteSurfaceAutoSave);
           setSurfaceFontSize(loadedConfig.surfaceFontSize ?? 14);
+          setShowTimestamps(loadedConfig.showTimestamps ?? true);
           setTileRenderMarkdown(loadedConfig.tileRenderMarkdown ?? false);
           setTileDoubleClickToEdit(loadedConfig.tileDoubleClickToEdit ?? false);
           setTileSaveReturnsToPin(loadedConfig.tileSaveReturnsToPin ?? false);
@@ -277,6 +319,7 @@ export function NotePad({
       tileColor?: string;
       tileColorMode?: TileColorMode;
       surfaceFontSize?: number;
+      showTimestamps?: boolean;
       tileRenderMarkdown?: boolean;
       tileDoubleClickToEdit?: boolean;
       tileSaveReturnsToPin?: boolean;
@@ -288,6 +331,7 @@ export function NotePad({
       setTileColorRaw(normalizeTileColor(raw));
       setTileColor(resolveTileColor(mode, raw));
       if (event.payload.surfaceFontSize != null) setSurfaceFontSize(event.payload.surfaceFontSize);
+      if (event.payload.showTimestamps != null) setShowTimestamps(event.payload.showTimestamps);
       if (event.payload.tileRenderMarkdown != null)
         setTileRenderMarkdown(event.payload.tileRenderMarkdown);
       if (event.payload.tileDoubleClickToEdit != null)
@@ -534,6 +578,28 @@ export function NotePad({
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
 
+  const toggleTimestamps = useCallback(async () => {
+    try {
+      const current = await getConfig();
+      const saved = await saveConfig({
+        ...current,
+        showTimestamps: !(current.showTimestamps ?? true),
+      });
+      setShowTimestamps(saved.showTimestamps ?? true);
+      void emit("config-changed", saved);
+    } catch (error) {
+      showToast(getErrorMessage(error));
+    }
+  }, []);
+
+  const handleNewQuickWindow = useCallback(async () => {
+    try {
+      await openBlankQuickNoteWindow();
+    } catch (error) {
+      showToast(getErrorMessage(error));
+    }
+  }, []);
+
   const clearPendingTileDrag = useCallback(() => {
     tileDragIntentRef.current = null;
   }, []);
@@ -637,9 +703,8 @@ export function NotePad({
       return;
     }
 
-    // “小窗口”快捷方式的常驻小窗：关闭时先保存再把窗口真正关掉（不进预热池），
-    // 下次双击快捷方式会重新按“最近编辑的笔记”创建小窗
-    if (windowLabelRef.current === QUICK_NOTE_LABEL) {
+    // “小窗口”快捷方式打开的独立小窗：关闭时先保存再把窗口真正关掉（不进预热池）
+    if (isQuickWindowRef.current) {
       void (async () => {
         try {
           if (statusRef.current === "dirty") {
@@ -826,12 +891,10 @@ export function NotePad({
               >
                 <div className="flex items-center gap-1">
                   <button
-                    onClick={resetDraft}
-                    title={tabLabels.new}
-                    aria-label={tabLabels.new}
-                    className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer hover:bg-paper-warm ${
-                      mode === "new" ? "text-bamboo" : "text-ink-ghost hover:text-ink-faint"
-                    }`}
+                    onClick={() => void handleNewQuickWindow()}
+                    title={t("notepad.tooltip.newWindow", { defaultValue: "新开小窗" })}
+                    aria-label={t("notepad.tooltip.newWindow", { defaultValue: "新开小窗" })}
+                    className="w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
                   >
                     <svg
                       width="14"
@@ -867,6 +930,27 @@ export function NotePad({
                     >
                       <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
                     </svg>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void toggleTimestamps()}
+                    title={
+                      showTimestamps
+                        ? t("notepad.tooltip.hideTimestamps", { defaultValue: "隐藏时间戳" })
+                        : t("notepad.tooltip.showTimestamps", { defaultValue: "显示时间戳" })
+                    }
+                    aria-label={
+                      showTimestamps
+                        ? t("notepad.tooltip.hideTimestamps", { defaultValue: "隐藏时间戳" })
+                        : t("notepad.tooltip.showTimestamps", { defaultValue: "显示时间戳" })
+                    }
+                    className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all duration-200 cursor-pointer ${
+                      showTimestamps
+                        ? "text-bamboo hover:bg-bamboo-mist/50"
+                        : "text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
+                    }`}
+                  >
+                    <EyeIcon open={showTimestamps} />
                   </button>
                 </div>
 
@@ -937,16 +1021,17 @@ export function NotePad({
                     setStatus("dirty");
                   }}
                   onSave={() => void handleSave()}
+                  showTimes={showTimestamps}
                   fontSize={surfaceFontSize}
                   placeholder={t("notepad.placeholder.content", { defaultValue: "写点什么……" })}
                   className="flex-1 min-h-0 pb-2"
                 />
 
-                <div className="flex items-center justify-between mt-auto pt-2 border-t border-paper-deep/30 shrink-0">
-                  <span className="text-[11px] text-ink-ghost font-mono tabular-nums truncate max-w-[170px]">
+                <div className="flex items-center justify-between gap-2 mt-auto pt-2 border-t border-paper-deep/30 shrink-0">
+                  <span className="min-w-0 flex-1 text-[11px] text-ink-ghost font-mono tabular-nums truncate">
                     {`${countNoteChars(content)} ${t("common.wordCountUnit", { defaultValue: "字" })} · ${statusLabel[status]}`}
                   </span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       onClick={resetDraft}
                       className="px-4 py-1.5 text-[12px] text-ink-faint hover:text-ink-soft rounded-lg hover:bg-paper-warm transition-all duration-200 cursor-pointer"

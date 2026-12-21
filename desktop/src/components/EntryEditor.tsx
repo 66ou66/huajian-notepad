@@ -1,26 +1,62 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
-import type { KeyboardEvent } from "react";
-import { finishEntryAt, type EditorEntry } from "../features/notes/entries";
+import {
+  forwardRef,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from "react";
+import type { ChangeEvent, KeyboardEvent } from "react";
+import {
+  applyContentEdit,
+  entriesToContent,
+  entryIndexAtOffset,
+  entryStartOffset,
+  finishEntryAt,
+  type EditorEntry,
+} from "../features/notes/entries";
 
-type CaretPosition = "start" | "end" | number;
+type CaretTarget = { start: number; end?: number };
 
 export interface EntryEditorHandle {
-  /** 聚焦到最后一条（通常在打开笔记、新建笔记后调用）。 */
+  /** 聚焦到正文末尾（通常在打开笔记、新建笔记后调用）。 */
   focus: () => void;
-  /** 当前拥有焦点的条目输入框（用于图片粘贴等需要插入文本的场景）。 */
+  /** 当前拥有焦点的输入框（用于图片粘贴等需要插入文本的场景）。 */
   getActiveTextarea: () => HTMLTextAreaElement | null;
 }
 
 interface EntryEditorProps {
   entries: EditorEntry[];
   onChange: (entries: EditorEntry[]) => void;
-  /** 在条目内按 Enter（不带 Shift）时触发，用于小窗里直接保存。不传则保持默认换行行为。 */
+  /** 按 Enter 或 Shift+Enter 后触发，用于立即保存。 */
   onSave?: () => void;
+  /** 是否在右侧显示条目时间戳列，默认显示。 */
+  showTimes?: boolean;
   fontSize?: number;
   placeholder?: string;
   disabled?: boolean;
   className?: string;
 }
+
+/** 时间戳列宽度占位样例：所有时间戳都是同样长度的 `YYYY-MM-DD HH:mm`。 */
+const TIME_SAMPLE = "2026-12-21 21:44";
+const TIME_FONT_SIZE = 12;
+const TIME_BOTTOM_GAP = 4;
+
+const MIRROR_STYLE_PROPERTIES = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "letterSpacing",
+  "lineHeight",
+  "wordBreak",
+  "overflowWrap",
+  "tabSize",
+  "textTransform",
+  "fontVariantNumeric",
+] as const;
 
 function resizeTextarea(textarea: HTMLTextAreaElement | null) {
   if (!textarea) return;
@@ -29,239 +65,286 @@ function resizeTextarea(textarea: HTMLTextAreaElement | null) {
 }
 
 /**
- * 条目化编辑器：
- * - 回车只在本条内换行；
- * - Shift+Enter 结束当前条：给这一条盖上 `YYYY-MM-DD HH:mm` 时间戳（已盖过的不变），
- *   并在下面新起一条空条目；空条目不盖时间；
- * - 时间戳显示在条目右侧，灰色右对齐。
+ * 单文本框 + 时间戳浮层编辑器：
+ * - 全部条目拼成一个多行文本框（条目之间用空行分隔），Ctrl+A、鼠标跨条目拖选、
+ *   复制粘贴和撤销都由浏览器原生完成；
+ * - 回车只在本条内换行；Shift+Enter 结束当前条：给这一条盖上 `YYYY-MM-DD HH:mm`
+ *   时间戳（已盖过的不变），并在下面新起一条空条目；空条目不盖时间；
+ * - 时间戳用隐藏镜像测量出每条最后一行的位置，显示在右侧灰色右对齐。
  */
 export const EntryEditor = forwardRef<EntryEditorHandle, EntryEditorProps>(function EntryEditor(
-  { entries, onChange, onSave, fontSize, placeholder, disabled = false, className = "" },
+  {
+    entries,
+    onChange,
+    onSave,
+    showTimes = true,
+    fontSize,
+    placeholder,
+    disabled = false,
+    className = "",
+  },
   ref,
 ) {
-  const textareasRef = useRef<Array<HTMLTextAreaElement | null>>([]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mirrorRef = useRef<HTMLDivElement>(null);
+  const timeRefs = useRef<Array<HTMLSpanElement | null>>([]);
   const entriesRef = useRef(entries);
   entriesRef.current = entries;
-  const activeIndexRef = useRef<number | null>(null);
-  const pendingFocusRef = useRef<{ index: number; caret: CaretPosition } | null>(null);
-  const saveAfterInputRef = useRef(false);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const onSaveRef = useRef(onSave);
+  onSaveRef.current = onSave;
+  const pendingCaretRef = useRef<CaretTarget | null>(null);
+  const saveAfterChangeRef = useRef(false);
 
-  // Enter 换行后需要等新内容进入 state 再保存，否则保存的是换行前的旧内容
-  useEffect(() => {
-    if (!saveAfterInputRef.current) return;
-    saveAfterInputRef.current = false;
-    onSave?.();
-  }, [entries, onSave]);
+  const content = useMemo(() => entriesToContent(entries), [entries]);
 
-  const resizeAll = useCallback(() => {
-    for (const textarea of textareasRef.current) {
-      resizeTextarea(textarea);
-    }
+  const applyCaret = useCallback((target: CaretTarget) => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const length = textarea.value.length;
+    const start = Math.min(Math.max(target.start, 0), length);
+    const end = Math.min(Math.max(target.end ?? start, start), length);
+    textarea.focus();
+    textarea.setSelectionRange(start, end);
   }, []);
 
-  useLayoutEffect(() => {
-    resizeAll();
-  }, [entries, fontSize, resizeAll]);
+  const measureTimes = useCallback(() => {
+    const textarea = textareaRef.current;
+    const mirror = mirrorRef.current;
+    if (!textarea || !mirror) return;
+    if (!showTimes) {
+      mirror.textContent = "";
+      return;
+    }
 
+    const computed = window.getComputedStyle(textarea);
+    mirror.style.width = `${textarea.clientWidth}px`;
+    for (const property of MIRROR_STYLE_PROPERTIES) {
+      mirror.style[property] = computed[property];
+    }
+    const computedFontSize = Number.parseFloat(computed.fontSize) || 14;
+    const lineHeight = Number.parseFloat(computed.lineHeight) || computedFontSize * 1.7;
+
+    // 在每条已盖时间的条目末尾放一个行高大小的零宽标记，用它的位置确定时间戳的纵坐标
+    mirror.textContent = "";
+    const markers: Array<{ index: number; marker: HTMLSpanElement }> = [];
+    entries.forEach((entry, index) => {
+      if (entry.text) mirror.appendChild(document.createTextNode(entry.text));
+      if (entry.time != null) {
+        const marker = document.createElement("span");
+        marker.textContent = "\u200b";
+        marker.style.display = "inline-block";
+        marker.style.width = "0";
+        marker.style.height = `${lineHeight}px`;
+        marker.style.verticalAlign = "top";
+        marker.style.overflow = "hidden";
+        mirror.appendChild(marker);
+        markers.push({ index, marker });
+      }
+      if (index < entries.length - 1) mirror.appendChild(document.createTextNode("\n\n"));
+    });
+
+    const mirrorTop = mirror.getBoundingClientRect().top;
+    for (const { index, marker } of markers) {
+      const target = timeRefs.current[index];
+      if (!target) continue;
+      const lineTop = marker.getBoundingClientRect().top - mirrorTop;
+      const top = lineTop + lineHeight - TIME_FONT_SIZE - TIME_BOTTOM_GAP;
+      target.style.top = `${Math.max(0, top)}px`;
+    }
+  }, [entries, showTimes]);
+
+  const measureTimesRef = useRef(measureTimes);
+  measureTimesRef.current = measureTimes;
+  const resizeRef = useRef(() => {});
+  resizeRef.current = () => resizeTextarea(textareaRef.current);
+
+  useLayoutEffect(() => {
+    resizeTextarea(textareaRef.current);
+    measureTimes();
+  }, [content, fontSize, showTimes, measureTimes]);
+
+  // 切换显示时间戳、窗口宽度变化或字体加载完成时，重新调整输入框高度与时间戳位置
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => resizeAll());
+    const observer = new ResizeObserver(() => {
+      resizeRef.current();
+      measureTimesRef.current();
+    });
     observer.observe(root);
     return () => observer.disconnect();
-  }, [resizeAll]);
-
-  const placeCaret = useCallback((textarea: HTMLTextAreaElement, caret: CaretPosition) => {
-    textarea.focus();
-    const position =
-      caret === "end" ? textarea.value.length : caret === "start" ? 0 : Math.min(caret, textarea.value.length);
-    textarea.setSelectionRange(position, position);
   }, []);
 
-  const focusEntry = useCallback(
-    (index: number, caret: CaretPosition = "end") => {
-      const textarea = textareasRef.current[index];
-      if (textarea) {
-        placeCaret(textarea, caret);
-      } else {
-        pendingFocusRef.current = { index, caret };
-      }
-    },
-    [placeCaret],
-  );
+  useEffect(() => {
+    let cancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (cancelled) return;
+      resizeRef.current();
+      measureTimesRef.current();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  // 新条目渲染完成后才存在 DOM 节点，这里补上延迟的聚焦
+  // Shift+Enter / 退格删除草稿都会改变条目或需要移动光标，等新内容渲染后再设置选区
   useLayoutEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (!pending) return;
-    const textarea = textareasRef.current[pending.index];
-    if (!textarea) return;
-    pendingFocusRef.current = null;
-    placeCaret(textarea, pending.caret);
-  }, [entries, placeCaret]);
+    resizeTextarea(textareaRef.current);
+    const pending = pendingCaretRef.current;
+    if (pending) {
+      pendingCaretRef.current = null;
+      applyCaret(pending);
+    }
+  }, [entries, applyCaret]);
+
+  // Enter / Shift+Enter 之后等新条目进入 props 再保存，避免保存到按键前的旧内容
+  useEffect(() => {
+    if (!saveAfterChangeRef.current) return;
+    saveAfterChangeRef.current = false;
+    onSaveRef.current?.();
+  }, [entries]);
 
   useImperativeHandle(
     ref,
     () => ({
       focus: () => {
-        const lastIndex = Math.max(0, entriesRef.current.length - 1);
-        focusEntry(lastIndex, "end");
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        const end = textarea.value.length;
+        textarea.setSelectionRange(end, end);
       },
       getActiveTextarea: () => {
         const active = document.activeElement;
-        if (active instanceof HTMLTextAreaElement && textareasRef.current.includes(active)) {
+        if (active instanceof HTMLTextAreaElement && active === textareaRef.current) {
           return active;
         }
         return null;
       },
     }),
-    [focusEntry],
+    [],
   );
 
-  const finishEntry = useCallback(
-    (index: number) => {
-      if (disabled) return;
-      const result = finishEntryAt(entriesRef.current, index);
-      if (result.focusIndex != null) {
-        if (result.changed) {
-          pendingFocusRef.current = { index: result.focusIndex, caret: "start" };
-        } else {
-          // 条目结构没变（如对已盖时间的条目再按 Shift+Enter），直接移动焦点
-          focusEntry(result.focusIndex, "start");
-        }
-      }
-      if (result.changed) {
-        onChange(result.entries);
-      }
-    },
-    [disabled, focusEntry, onChange],
-  );
-
-  const handleInput = useCallback(
-    (index: number, value: string) => {
-      const next = entriesRef.current.map((entry, itemIndex) =>
-        itemIndex === index ? { ...entry, text: value } : entry,
-      );
+  const handleChange = useCallback(
+    (event: ChangeEvent<HTMLTextAreaElement>) => {
+      const previous = entriesRef.current;
+      const next = applyContentEdit(previous, event.target.value);
+      if (next === previous) return;
+      entriesRef.current = next;
       onChange(next);
     },
     [onChange],
   );
 
   const handleKeyDown = useCallback(
-    (index: number, event: KeyboardEvent<HTMLTextAreaElement>) => {
+    (event: KeyboardEvent<HTMLTextAreaElement>) => {
       // 中文输入法选词/组合期间的按键交给输入法处理，不能被我们拦截
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
-      if (event.key === "Enter" && !event.shiftKey && onSave) {
-        event.preventDefault();
-        const textarea = event.currentTarget;
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const current = entriesRef.current[index];
-        if (current) {
-          const nextValue = `${current.text.slice(0, start)}\n${current.text.slice(end)}`;
-          const next = entriesRef.current.map((entry, itemIndex) =>
-            itemIndex === index ? { ...entry, text: nextValue } : entry,
-          );
-          entriesRef.current = next;
-          pendingFocusRef.current = { index, caret: start + 1 };
-          saveAfterInputRef.current = true;
-          onChange(next);
-        }
-        return;
-      }
+      const textarea = event.currentTarget;
+      const currentEntries = entriesRef.current;
 
       if (event.key === "Enter" && event.shiftKey) {
         event.preventDefault();
-        finishEntry(index);
-        return;
-      }
-
-      const textarea = event.currentTarget;
-      const caretCollapsed = textarea.selectionStart === textarea.selectionEnd;
-
-      if (
-        event.key === "ArrowUp" &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey
-      ) {
-        if (caretCollapsed && textarea.selectionStart === 0 && index > 0) {
-          event.preventDefault();
-          focusEntry(index - 1, "end");
+        if (disabled) return;
+        const index = entryIndexAtOffset(currentEntries, textarea.selectionStart);
+        const result = finishEntryAt(currentEntries, index);
+        if (result.changed) {
+          entriesRef.current = result.entries;
+          if (result.focusIndex != null) {
+            pendingCaretRef.current = {
+              start: entryStartOffset(result.entries, result.focusIndex),
+            };
+          }
+          saveAfterChangeRef.current = true;
+          onChange(result.entries);
+        } else if (result.focusIndex != null) {
+          applyCaret({ start: entryStartOffset(currentEntries, result.focusIndex) });
+          onSaveRef.current?.();
         }
         return;
       }
 
-      if (
-        event.key === "ArrowDown" &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.metaKey
-      ) {
-        const end = textarea.value.length;
-        if (
-          caretCollapsed &&
-          textarea.selectionStart === end &&
-          index < entriesRef.current.length - 1
-        ) {
-          event.preventDefault();
-          focusEntry(index + 1, "start");
-        }
+      if (event.key === "Enter" && !event.shiftKey && onSaveRef.current) {
+        // 不拦截回车：让浏览器原生插入换行（保留撤销栈），等内容更新后再保存
+        saveAfterChangeRef.current = true;
         return;
       }
 
-      // 空的草稿条目上按退格：删掉这条并回到上一条末尾
       if (
         event.key === "Backspace" &&
         !event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
-        caretCollapsed &&
-        textarea.selectionStart === 0 &&
-        index > 0
+        textarea.selectionStart === textarea.selectionEnd
       ) {
-        const entry = entriesRef.current[index];
-        if (entry && entry.text === "" && entry.time == null) {
+        const index = entryIndexAtOffset(currentEntries, textarea.selectionStart);
+        const entry = currentEntries[index];
+        if (
+          index > 0 &&
+          entry &&
+          entry.text === "" &&
+          entry.time == null &&
+          textarea.selectionStart === entryStartOffset(currentEntries, index)
+        ) {
+          // 空的草稿条目上按退格：删掉这条并回到上一条末尾
           event.preventDefault();
-          const next = entriesRef.current.filter((_, itemIndex) => itemIndex !== index);
-          pendingFocusRef.current = { index: index - 1, caret: "end" };
+          const next = currentEntries.filter((_, itemIndex) => itemIndex !== index);
+          entriesRef.current = next;
+          const previousEntry = next[index - 1];
+          pendingCaretRef.current = {
+            start: entryStartOffset(next, index - 1) + (previousEntry?.text.length ?? 0),
+          };
+          saveAfterChangeRef.current = true;
           onChange(next);
         }
       }
     },
-    [finishEntry, focusEntry, onChange, onSave],
+    [applyCaret, disabled, onChange],
   );
 
   return (
     <div ref={rootRef} className={`entry-editor ${className}`} data-entry-editor="true">
-      {entries.map((entry, index) => (
-        <div key={entry.id} className="entry-row" data-entry-row="true">
+      <div
+        className="entry-document"
+        style={{ gridTemplateColumns: showTimes ? "minmax(0, 1fr) auto" : "minmax(0, 1fr)" }}
+      >
+        <div className="entry-text-col">
           <textarea
-            ref={(element) => {
-              textareasRef.current[index] = element;
-            }}
+            ref={textareaRef}
             rows={1}
-            value={entry.text}
-            onChange={(event) => handleInput(index, event.target.value)}
-            onKeyDown={(event) => handleKeyDown(index, event)}
-            onFocus={() => {
-              activeIndexRef.current = index;
-            }}
+            value={content}
+            onChange={handleChange}
+            onKeyDown={handleKeyDown}
             placeholder={placeholder}
             disabled={disabled}
             spellCheck={false}
             className="entry-input"
             style={fontSize ? { fontSize: `${fontSize}px` } : undefined}
           />
-          <span className="entry-time" data-entry-time="true">
-            {entry.time ?? ""}
-          </span>
+          <div ref={mirrorRef} className="entry-mirror" aria-hidden="true" />
         </div>
-      ))}
+        {showTimes && (
+          <div className="entry-time-col" aria-hidden="true">
+            <span className="entry-time entry-time-sizer">{TIME_SAMPLE}</span>
+            {entries.map((entry, index) =>
+              entry.time != null ? (
+                <span
+                  key={entry.id}
+                  ref={(element) => {
+                    timeRefs.current[index] = element;
+                  }}
+                  className="entry-time"
+                  data-entry-time="true"
+                >
+                  {entry.time}
+                </span>
+              ) : null,
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 });

@@ -539,6 +539,18 @@ export function MainWindow({
   }, [applyNote, clearCurrentNote]);
 
   useEffect(() => {
+    // 其他窗口（小窗、设置等）保存配置后会广播 config-changed，这里同步到当前窗口
+    const unlisten = listen<AppConfig>("config-changed", (event) => {
+      setSettingsConfig((current) =>
+        current ? { ...current, ...event.payload } : event.payload,
+      );
+    });
+    return () => {
+      void unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
 
     void getUpdateStatus()
@@ -1139,6 +1151,23 @@ export function MainWindow({
   const handleCloseSettings = useCallback(() => {
     setSettingsOpen(false);
   }, []);
+
+  const showTimestamps = settingsConfig?.showTimestamps ?? true;
+
+  const toggleTimestamps = useCallback(() => {
+    if (settingsConfig) {
+      handleSettingsChange({
+        ...settingsConfig,
+        showTimestamps: !(settingsConfig.showTimestamps ?? true),
+      });
+      return;
+    }
+    void getConfig()
+      .then((config) => {
+        handleSettingsChange({ ...config, showTimestamps: !(config.showTimestamps ?? true) });
+      })
+      .catch((error) => showToast(getErrorMessage(error)));
+  }, [handleSettingsChange, settingsConfig]);
 
   const handleOpenAbout = useCallback(() => {
     setAboutOpen((open) => {
@@ -2477,6 +2506,57 @@ export function MainWindow({
                   {t("common.save", { defaultValue: "保存" })}
                 </button>
 
+                <button
+                  onClick={toggleTimestamps}
+                  className={`w-7 h-7 flex items-center justify-center rounded-lg transition-all cursor-pointer ${
+                    showTimestamps
+                      ? "text-bamboo bg-bamboo-mist/40 hover:bg-bamboo-mist/60"
+                      : "text-ink-ghost hover:text-ink-faint hover:bg-paper-warm"
+                  }`}
+                  title={
+                    showTimestamps
+                      ? t("notepad.tooltip.hideTimestamps", { defaultValue: "隐藏时间戳" })
+                      : t("notepad.tooltip.showTimestamps", { defaultValue: "显示时间戳" })
+                  }
+                  aria-label={
+                    showTimestamps
+                      ? t("notepad.tooltip.hideTimestamps", { defaultValue: "隐藏时间戳" })
+                      : t("notepad.tooltip.showTimestamps", { defaultValue: "显示时间戳" })
+                  }
+                >
+                  {showTimestamps ? (
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="14"
+                      height="14"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+                      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+                      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+                      <line x1="2" y1="2" x2="22" y2="22" />
+                    </svg>
+                  )}
+                </button>
+
                 {deleteConfirm ? (
                   <div
                     className={`flex items-center gap-1 ml-1 ${deleteExiting ? "animate-delete-confirm-exit" : "animate-delete-confirm"}`}
@@ -2617,6 +2697,8 @@ export function MainWindow({
                           ref={editorRef}
                           entries={entries}
                           onChange={updateEntries}
+                          onSave={() => void saveCurrentNote()}
+                          showTimes={showTimestamps}
                           fontSize={settingsConfig?.fontSize ?? 14}
                           placeholder={t("main.editor.contentPlaceholder", {
                             defaultValue: "开始写作……",

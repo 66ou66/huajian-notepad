@@ -197,9 +197,12 @@
     },
     "tooltip": {
       "close": "關閉",
+      "hideTimestamps": "隱藏時間戳",
       "minimize": "最小化",
+      "newWindow": "新開小窗",
       "openInEditor": "在編輯器中開啟",
-      "pinToTile": "轉為磁貼"
+      "pinToTile": "轉為磁貼",
+      "showTimestamps": "顯示時間戳"
     }
   },
   "settings": {
@@ -270,6 +273,7 @@
     "tileSaveReturnsToPin": "儲存後回到磁貼",
     "renderHtmlMarkdown": "允許 HTML 標籤渲染",
     "splitScrollSync": "分欄同步捲動",
+    "showTimestamps": "顯示條目標記時間",
     "title": "應用程式設定",
     "update": {
       "advanced": "進階",

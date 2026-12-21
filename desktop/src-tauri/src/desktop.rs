@@ -428,8 +428,6 @@ const TRAY_QUIT_ID: &str = "quit";
 #[cfg(target_os = "macos")]
 static FULLSCREEN_HIDING: AtomicBool = AtomicBool::new(false);
 const NOTEPAD_POOL_CAPACITY: usize = 2;
-/// 桌面“小窗口”快捷方式启动的常驻快捷便签窗口标签（不复用预热窗口池）。
-const QUICK_NOTE_LABEL: &str = "notepad-quick";
 
 /// Stores the file path passed as a command-line argument on cold start.
 /// The frontend retrieves and clears this value after initialization via
@@ -549,6 +547,8 @@ struct RuntimeState {
     is_exiting: AtomicBool,
     windows_hidden: AtomicBool,
     hidden_window_labels: Mutex<Vec<String>>,
+    /// 快捷小窗（`quick=1`）标签，按创建顺序记录；快捷方式再次启动时唤醒最后一个。
+    quick_window_labels: Mutex<Vec<String>>,
     #[cfg(desktop)]
     shortcut_bindings: Mutex<ShortcutBindings>,
 }
@@ -1104,52 +1104,96 @@ fn last_edited_note_id() -> Option<String> {
         .and_then(|notes| notes.into_iter().next().map(|note| note.id))
 }
 
-/// 打开/唤醒“小窗口”快捷便签：
-/// - 窗口已存在：唤醒并通知它加载最近编辑的笔记（会先保存未落盘的修改）；
-/// - 窗口不存在：以最近编辑的笔记（没有笔记则为空白新建）新建小窗。
+/// 当前可见的便签小窗数量（标签以 `notepad-` 开头；预热池里的隐藏窗口不算）。
+fn visible_notepad_window_count(app: &AppHandle) -> i32 {
+    app.webview_windows()
+        .into_iter()
+        .filter(|(label, window)| {
+            label.starts_with("notepad-") && window.is_visible().unwrap_or(false)
+        })
+        .count() as i32
+}
+
+/// 记住一个快捷小窗的标签，用于快捷方式再次启动时唤醒最新的那个小窗。
+fn remember_quick_window_label(app: &AppHandle, label: &str) {
+    if let Some(state) = app.try_state::<RuntimeState>() {
+        if let Ok(mut labels) = state.quick_window_labels.lock() {
+            labels.retain(|item| item != label);
+            labels.push(label.to_string());
+        }
+    }
+}
+
+/// 找到最新创建的、仍然存在的快捷小窗标签；顺带清掉已经关闭的旧标签。
+fn newest_quick_window_label(app: &AppHandle) -> Option<String> {
+    let state = app.try_state::<RuntimeState>()?;
+    let mut labels = state.quick_window_labels.lock().ok()?;
+    labels.retain(|label| app.get_webview_window(label).is_some());
+    labels.last().cloned()
+}
+
+/// 桌面“小窗口”快捷方式 / `--quick` 启动：
+/// - 已有快捷小窗：唤醒最新打开的那个（不再新建）；
+/// - 还没有快捷小窗：新建一个并加载最近编辑的笔记（没有笔记则为空白新建）。
 pub fn open_quick_note_window(app: &AppHandle) -> Result<(), AppError> {
     clear_hidden_window_state(app);
 
-    if let Some(window) = app.get_webview_window(QUICK_NOTE_LABEL) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
-        let _ = window.emit("notepad:open-last", QUICK_NOTE_LABEL);
-        return Ok(());
+    if let Some(label) = newest_quick_window_label(app) {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+            return Ok(());
+        }
     }
 
-    let note_id = last_edited_note_id();
+    create_quick_note_window(app, last_edited_note_id().as_deref())
+}
+
+/// 从小窗顶栏的加号新开一个同款快捷小窗：每次都是空白新建，不加载旧笔记。
+pub fn open_blank_quick_note_window(app: &AppHandle) -> Result<(), AppError> {
+    clear_hidden_window_state(app);
+    create_quick_note_window(app, None)
+}
+
+fn create_quick_note_window(app: &AppHandle, note_id: Option<&str>) -> Result<(), AppError> {
     let locale = configured_locale();
     let specs = saved_surface_specs(app);
-    let url = match note_id.as_deref() {
-        Some(id) => format!("index.html?view=notepad&noteId={id}"),
-        None => "index.html?view=notepad".to_string(),
+    let url = match note_id {
+        Some(id) => format!("index.html?view=notepad&quick=1&noteId={id}"),
+        None => "index.html?view=notepad&quick=1".to_string(),
     };
-    let bounds = if load_config().map(|c| c.open_at_cursor).unwrap_or(true) {
+    let mut bounds = if load_config().map(|c| c.open_at_cursor).unwrap_or(true) {
         cursor_centered_bounds(&specs)
     } else {
         None
     };
-    let visual_options = dynamic_window_visual_options(QUICK_NOTE_LABEL);
-    let window = WebviewWindowBuilder::new(
-        app,
-        QUICK_NOTE_LABEL,
-        WebviewUrl::App(url.into()),
-    )
-    .title(locales::notepad_window_title(locale))
-    .inner_size(specs.width, specs.height)
-    .min_inner_size(specs.min_width, specs.min_height)
-    .resizable(true)
-    .decorations(false)
-    .transparent(visual_options.transparent)
-    .always_on_top(true)
-    .shadow(false)
-    .skip_taskbar(true)
-    .visible(false)
-    .focused(false)
-    .build()?;
+    // 多个小窗都按鼠标位置居中时会完全重叠，按已打开的小窗数量依次错开一点，
+    // 让新开的小窗露出来，方便同时看到多个窗口
+    if let Some(bounds) = bounds.as_mut() {
+        let cascade = visible_notepad_window_count(app) * 48;
+        bounds.x += cascade;
+        bounds.y += cascade;
+    }
+    let label = notepad_window_label(None);
+    let visual_options = dynamic_window_visual_options(&label);
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title(locales::notepad_window_title(locale))
+        .inner_size(specs.width, specs.height)
+        .min_inner_size(specs.min_width, specs.min_height)
+        .resizable(true)
+        .decorations(false)
+        .transparent(visual_options.transparent)
+        .always_on_top(true)
+        .shadow(false)
+        // 小窗保留任务栏按钮，最小化后可以从任务栏 / Alt+Tab 找回
+        .skip_taskbar(false)
+        .visible(false)
+        .focused(false)
+        .build()?;
 
     apply_window_bounds(&window, bounds)?;
+    remember_quick_window_label(app, &label);
     let _ = window.show();
     let _ = window.set_focus();
     Ok(())
@@ -1226,6 +1270,11 @@ pub fn setup_desktop(app: &mut App) -> Result<(), Box<dyn Error>> {
 
 pub fn handle_window_event(window: &Window, event: &WindowEvent) {
     if matches!(event, WindowEvent::Destroyed) {
+        if let Some(state) = window.app_handle().try_state::<RuntimeState>() {
+            if let Ok(mut labels) = state.quick_window_labels.lock() {
+                labels.retain(|label| label != window.label());
+            }
+        }
         if let Some(note_id) = window.label().strip_prefix("tile-") {
             let _ = window
                 .app_handle()
@@ -1521,7 +1570,8 @@ fn open_notepad_window_now(
             decorations: false,
             always_on_top: true,
             shadow: false,
-            skip_taskbar: true,
+            // 小窗保留任务栏按钮，最小化后可以从任务栏 / Alt+Tab 找回
+            skip_taskbar: false,
             bounds,
         },
     )
@@ -1684,7 +1734,7 @@ fn prewarm_notepad(app: &AppHandle) -> Result<(), AppError> {
     .transparent(visual_options.transparent)
     .always_on_top(true)
     .shadow(false)
-    .skip_taskbar(true)
+    .skip_taskbar(false)
     .visible(false)
     .focused(false)
     .build()?;
@@ -2645,6 +2695,7 @@ mod tests {
             theme: "light".into(),
             font_size: 14,
             surface_font_size: 14,
+            show_timestamps: true,
             tab_indent_size: 2,
             external_file_auto_save: true,
             background_image_path: String::new(),
@@ -2730,6 +2781,7 @@ mod tests {
             theme: "light".into(),
             font_size: 14,
             surface_font_size: 14,
+            show_timestamps: true,
             tab_indent_size: 2,
             external_file_auto_save: true,
             background_image_path: String::new(),
@@ -2767,6 +2819,7 @@ mod tests {
             theme: "dark".into(),
             font_size: 16,
             surface_font_size: 16,
+            show_timestamps: true,
             tab_indent_size: 4,
             external_file_auto_save: true,
             background_image_path: String::new(),

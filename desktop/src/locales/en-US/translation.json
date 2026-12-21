@@ -197,9 +197,12 @@
     },
     "tooltip": {
       "close": "Close",
+      "hideTimestamps": "Hide timestamps",
       "minimize": "Minimize",
+      "newWindow": "New window",
       "openInEditor": "Open in Editor",
-      "pinToTile": "Pin to Tile"
+      "pinToTile": "Pin to Tile",
+      "showTimestamps": "Show timestamps"
     }
   },
   "settings": {
@@ -270,6 +273,7 @@
     "tileSaveReturnsToPin": "Return to tile after saving",
     "renderHtmlMarkdown": "Render HTML tags in Markdown",
     "splitScrollSync": "Split view scroll sync",
+    "showTimestamps": "Show entry timestamps",
     "title": "Settings",
     "update": {
       "advanced": "Advanced",

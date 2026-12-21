@@ -756,7 +756,7 @@ input::placeholder {
   color: #e87462;
 }
 
-/* ── 条目化编辑器（每行右侧灰色时间戳） ───────────────────────────── */
+/* ── 条目化编辑器（单文本框 + 每条右侧灰色时间戳浮层） ─────────────── */
 .entry-editor {
   width: 100%;
   overflow-y: auto;
@@ -764,15 +764,33 @@ input::placeholder {
   scrollbar-color: var(--color-paper-deep) transparent;
 }
 
-.entry-row {
+.entry-document {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   column-gap: 18px;
-  align-items: end;
+  align-items: start;
+  width: 100%;
 }
 
-.entry-row + .entry-row {
-  margin-top: 14px;
+.entry-text-col {
+  position: relative;
+  min-width: 0;
+}
+
+.entry-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
+  z-index: -1;
 }
 
 .entry-input {
@@ -800,9 +818,14 @@ input::placeholder {
   opacity: 0.55;
 }
 
+.entry-time-col {
+  position: relative;
+  align-self: stretch;
+}
+
 .entry-time {
-  align-self: end;
-  padding-bottom: 4px;
+  position: absolute;
+  right: 0;
   color: var(--color-ink-faint);
   font-family: var(--font-mono);
   font-size: 12px;
@@ -811,5 +834,12 @@ input::placeholder {
   letter-spacing: 0.01em;
   white-space: nowrap;
   user-select: none;
+  pointer-events: none;
   opacity: 0.8;
+}
+
+.entry-time-sizer {
+  position: static;
+  display: block;
+  visibility: hidden;
 }

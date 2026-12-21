@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
 import {
+  applyContentEdit,
   entriesFromContent,
   entriesToContent,
+  entryIndexAtOffset,
+  entryStartOffset,
   finishEntryAt,
   formatEntryTime,
   normalizeEditorEntries,
@@ -157,5 +160,79 @@ describe("reconcileEntriesWithContent", () => {
       ["", null],
     ]);
     expect(next[0].id).toBe(entries[0].id);
+  });
+});
+
+describe("single-textarea offsets", () => {
+  test("computes entry start offsets separated by blank lines", () => {
+    const entries = [{ text: "abc" }, { text: "" }, { text: "de\nf" }];
+    expect(entryStartOffset(entries, 0)).toBe(0);
+    expect(entryStartOffset(entries, 1)).toBe(5);
+    expect(entryStartOffset(entries, 2)).toBe(7);
+  });
+
+  test("maps caret offsets to entries", () => {
+    const entries = [{ text: "ab" }, { text: "cd" }];
+    // 正文："ab\n\ncd"
+    expect(entryIndexAtOffset(entries, 0)).toBe(0);
+    expect(entryIndexAtOffset(entries, 2)).toBe(0);
+    expect(entryIndexAtOffset(entries, 3)).toBe(1);
+    expect(entryIndexAtOffset(entries, 4)).toBe(1);
+    expect(entryIndexAtOffset(entries, 6)).toBe(1);
+  });
+});
+
+describe("applyContentEdit", () => {
+  test("returns same reference when content is unchanged", () => {
+    const entries = [entry("a", "2026-12-19 14:30"), entry("")];
+    expect(applyContentEdit(entries, entriesToContent(entries))).toBe(entries);
+  });
+
+  test("keeps id and timestamp when typing inside one entry", () => {
+    const entries = [entry("第一条", "2026-12-19 14:30"), entry("")];
+    const next = applyContentEdit(entries, "第一条!\n\n");
+    expect(next.map((item) => [item.text, item.time])).toEqual([
+      ["第一条!", "2026-12-19 14:30"],
+      ["", null],
+    ]);
+    expect(next[0].id).toBe(entries[0].id);
+  });
+
+  test("updates the right entry when typing in the second entry", () => {
+    const entries = [entry("第一条", "2026-12-19 14:30"), entry("第二条", "2026-12-19 14:31")];
+    const next = applyContentEdit(entries, "第一条\n\n第二条改");
+    expect(next.map((item) => [item.text, item.time])).toEqual([
+      ["第一条", "2026-12-19 14:30"],
+      ["第二条改", "2026-12-19 14:31"],
+    ]);
+  });
+
+  test("keeps soft newlines inside an entry without splitting it", () => {
+    const entries = [entry("第一行", "2026-12-19 14:30"), entry("", null)];
+    const next = applyContentEdit(entries, "第一行\n第二行\n\n");
+    expect(next.map((item) => [item.text, item.time])).toEqual([
+      ["第一行\n第二行", "2026-12-19 14:30"],
+      ["", null],
+    ]);
+  });
+
+  test("keeps pasted paragraphs inside the entry when inserted inside one entry", () => {
+    const entries = [entry("一"), entry("二")];
+    const next = applyContentEdit(entries, "一\n\n三\n\n二");
+    expect(next.map((item) => item.text)).toEqual(["一", "三\n\n二"]);
+    expect(next[0].id).toBe(entries[0].id);
+    expect(next[1].id).toBe(entries[1].id);
+  });
+
+  test("reconciles when an edit spans across two entries", () => {
+    const entries = [entry("abc", "2026-12-19 14:30"), entry("def")];
+    const next = applyContentEdit(entries, "aXf");
+    expect(next.map((item) => item.text)).toEqual(["aXf"]);
+  });
+
+  test("reconciles when entries are merged by deleting a separator", () => {
+    const entries = [entry("一", "2026-12-19 14:30"), entry("二")];
+    const next = applyContentEdit(entries, "一\n二");
+    expect(next.map((item) => item.text)).toEqual(["一\n二"]);
   });
 });
