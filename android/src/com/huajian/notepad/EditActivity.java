@@ -21,6 +21,7 @@ import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -84,6 +85,7 @@ public class EditActivity extends Activity
     private LinearLayout rootView;
     private boolean editingState = false;
     private boolean appliedEditingState = false;
+    private int lastSelection = 0;
     private boolean showLineTimes = true;
     private boolean enterJustPressed;
     private boolean enterOnEmptyFirstLine;
@@ -295,6 +297,12 @@ public class EditActivity extends Activity
             }
             return false;
         });
+        editor.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus && lastSelection > 0) {
+                int pos = Math.min(lastSelection, editor.getText().length());
+                editor.setSelection(pos);
+            }
+        });
         root.addView(editor, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -318,7 +326,32 @@ public class EditActivity extends Activity
         boolean visible = heightDiff > dp(120);
         if (visible != lastImeVisible) {
             lastImeVisible = visible;
+            if (!visible) {
+                // 键盘被收起（系统返回键 / 点保存）：先保存再回到非编辑态
+                saveOnLeaveEditing();
+            }
             setEditingState(visible);
+        }
+    }
+
+    private void hideKeyboard() {
+        if (editor == null) {
+            return;
+        }
+        InputMethodManager imm =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(editor.getWindowToken(), 0);
+        }
+    }
+
+    private void saveOnLeaveEditing() {
+        if (editor == null || finishedSaving) {
+            return;
+        }
+        if (!editor.getText().toString().trim().isEmpty()) {
+            handler.removeCallbacks(this);
+            persistRealtime();
         }
     }
 
@@ -353,7 +386,8 @@ public class EditActivity extends Activity
     @Override
     public void onBackPressed() {
         if (editingState) {
-            setEditingState(false);
+            saveOnLeaveEditing();
+            leaveEditing();
             return;
         }
         finishWithSave();
@@ -618,6 +652,20 @@ public class EditActivity extends Activity
         if (persistRealtime()) {
             Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
         }
+        // 保存后收起键盘并回到非编辑态，不退出页面
+        leaveEditing();
+    }
+
+    private void leaveEditing() {
+        if (editor != null) {
+            lastSelection = editor.getSelectionStart();
+            if (lastSelection < 0) {
+                lastSelection = 0;
+            }
+            editor.clearFocus();
+        }
+        hideKeyboard();
+        setEditingState(false);
     }
 
     private void finishWithSave() {

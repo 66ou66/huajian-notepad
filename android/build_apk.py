@@ -115,6 +115,6 @@ run([
 run([JAVA, "-jar", APKSIGNER_JAR, "verify", "--verbose", SIGNED])
 run([AAPT, "dump", "badging", SIGNED])
 
-FINAL = os.path.join(DIST, "huajian-notepad-v2.9.apk")
+FINAL = os.path.join(DIST, "huajian-notepad-v3.0.apk")
 shutil.copyfile(SIGNED, FINAL)
 print("APK:", FINAL, os.path.getsize(FINAL), "bytes")
